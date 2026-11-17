@@ -40,6 +40,13 @@ netlify deploy --build --prod
 npm run seed -- --site-id=<site id>        # copy existing history up (once)
 ```
 
+The live site, `pisan-analytics`, is also deployed without a local CLI: in
+`pisanuw/claude-built-apps`, Actions -> "Deploy dashboards" (`ref`: a branch,
+tag or commit of this repo, default `main`). It runs the same
+`netlify deploy --build --prod` with that repo's Netlify token, refuses to
+deploy while `DASHBOARD_PASSWORD` is unset, and checks the site answers 401
+without the password.
+
 What the deploy consists of:
 
 | Piece | Why |

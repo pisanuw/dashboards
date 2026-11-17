@@ -30,3 +30,5 @@
 2026-11-11 [note] Deployed runs 11:33 and 11:44 UTC: 88/88 read, throttle stats all zero -- no 401s at all, so the shared gate is deployed but has never yet been exercised in production.
 
 2026-11-17 [code] App events section: /api/events reads the HintWise platform's app-events-report totals (first-party analytics per app, sign-ins and model calls per app) with APP_EVENTS_REPORT_URL/SECRET; hidden when unset
+
+2026-11-17 [note] Deployed 1105bb9 to pisan-analytics through the new Deploy dashboards workflow in claude-built-apps (owner: "deploy dashboards"); README says how. 401 without the password on /, /api/events, /api/data
