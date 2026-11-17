@@ -64,6 +64,21 @@
         <section class="card"><h2>Not found (404)</h2><ol class="rank" id="rankNotFound"></ol></section>
       </div>
 
+      <section id="appEvents" hidden>
+        <h2 class="section-title">App events <span class="muted" id="eventsNote"></span></h2>
+        <section class="card wide">
+          <h2>Apps with first-party analytics</h2>
+          <p class="note">From each app's own cookieless script (hw-events.js): visitors are counted once per app per day.</p>
+          <div class="table-wrap"><table id="eventsTable"></table></div>
+        </section>
+        <div class="grid2" id="eventsTop"></div>
+        <section class="card wide">
+          <h2>Sign-ins and model calls</h2>
+          <p class="note">From the HintWise platform for every app: people who used the app signed in, and Claude calls on the owner's key.</p>
+          <div class="table-wrap"><table id="platformTable"></table></div>
+        </section>
+      </section>
+
       <footer id="notes" class="notes"></footer>
     </div>
   </main>

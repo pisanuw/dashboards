@@ -299,3 +299,19 @@ is a UI trip, so the command says so before it acts.
 | `netlify/edge-functions/auth.js` | Basic auth in front of the site |
 | `public/stats.js` | The statistics, shared by the page and the export |
 | `public/` | Dashboard (Chart.js, no build step) |
+
+## App events (HintWise first-party analytics)
+
+When `APP_EVENTS_REPORT_URL` and `APP_EVENTS_REPORT_SECRET` are set on the site, the dashboard adds an
+**App events** section from the HintWise platform (`pisanuw/claude-built-apps`, `app-events-report`):
+
+- per app with the first-party script (`hw-events.js`): visitors per day, page views, median seconds
+  visible, mobile share, errors;
+- per app: top events, pages, referrers, outbound links and event details;
+- for every HintWise app: people who used it signed in, and Claude calls on the owner's key (count,
+  failures, cost, cached share of the input).
+
+Only totals cross over; nothing is stored here. `/api/events?days=N` (1-400) is behind the same Basic
+auth as the rest. The claude-built-apps "Supabase admin" workflow (`report-secret on`) creates the
+secret and sets both variables; the site then needs a deploy for its functions to see them.
+

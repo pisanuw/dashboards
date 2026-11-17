@@ -108,7 +108,7 @@ function renderFilters(model) {
   range.replaceChildren(...RANGES.map((r) => el('button', {
     type: 'button',
     'aria-pressed': String(r.days === state.range),
-    onclick: () => { state.range = r.days; store('range', Number.isFinite(r.days) ? r.days : 'all'); render(); },
+    onclick: () => { state.range = r.days; store('range', Number.isFinite(r.days) ? r.days : 'all'); render(); loadEvents(); },
   }, r.label)));
 
   const chips = model.ordered.map((id) => el('button', {
@@ -597,6 +597,96 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('downloadMenu').open = false;
 });
 
+// ---------- app events (HintWise first-party analytics) ----------
+
+const EVENT_LISTS = [
+  ['event', 'Events'],
+  ['path', 'Pages'],
+  ['referrer', 'Referrers'],
+  ['outbound', 'Outbound links'],
+  ['prop', 'Event details'],
+];
+
+function eventsTable(data) {
+  const head = el('tr', {}, ...['App', 'Visitors/day', 'Page views', 'Median seconds visible', 'Mobile share', 'Errors', 'Days with data']
+    .map((h, i) => el('th', { scope: 'col', class: i ? 'num' : null }, h)));
+  const rows = (data.apps || []).map((app) => {
+    const days = (data.daily || []).filter((d) => d.app === app);
+    const pv = days.reduce((a, d) => a + d.pageviews, 0);
+    const mobile = days.reduce((a, d) => a + d.mobile_pageviews, 0);
+    const visitors = days.reduce((a, d) => a + d.visitors, 0);
+    const t = data.totals?.[app] || {};
+    return el('tr', {},
+      el('td', {}, app),
+      el('td', { class: 'num' }, days.length ? (visitors / days.length).toFixed(1) : '0'),
+      el('td', { class: 'num' }, fmtInt(pv)),
+      el('td', { class: 'num' }, t.engaged_median == null ? '–' : String(t.engaged_median)),
+      el('td', { class: 'num' }, pv ? `${Math.round((mobile / pv) * 100)}%` : '–'),
+      el('td', { class: 'num' }, fmtInt(days.reduce((a, d) => a + d.errors, 0))),
+      el('td', { class: 'num' }, String(days.length)));
+  });
+  $('eventsTable').replaceChildren(el('thead', {}, head), el('tbody', {}, rows.length ? rows : [el('tr', {}, el('td', { colspan: 7 }, 'No app sends events yet.'))]));
+}
+
+function eventsTop(data) {
+  const cards = [];
+  for (const app of data.apps || []) {
+    for (const [kind, title] of EVENT_LISTS) {
+      const items = data.top?.[app]?.[kind] || [];
+      if (!items.length) continue;
+      const max = Math.max(1, ...items.map(([, n]) => n));
+      cards.push(el('section', { class: 'card' }, el('h2', {}, `${app}: ${title}`),
+        el('ol', { class: 'rank' }, ...items.slice(0, RANK_ROWS).map(([what, n]) => el('li', {},
+          el('span', { class: 'what', title: what }, what || '(none)'),
+          el('span', { class: 'count' }, fmtInt(n)),
+          el('span', { class: 'bar', style: { width: `${(n / max) * 100}%` } }))))));
+    }
+  }
+  $('eventsTop').replaceChildren(...cards);
+}
+
+function platformTable(data) {
+  const apps = [...new Set([...Object.keys(data.people || {}), ...Object.keys(data.model || {})])].sort();
+  const head = el('tr', {}, ...['App', 'People (all time)', 'Active in range', 'New in range', 'Model calls', 'Failed calls', 'Cost (USD)', 'Cached input']
+    .map((h, i) => el('th', { scope: 'col', class: i ? 'num' : null }, h)));
+  const rows = apps.map((app) => {
+    const p = data.people?.[app] || {};
+    const m = data.model?.[app] || {};
+    return el('tr', {},
+      el('td', {}, app),
+      el('td', { class: 'num' }, fmtInt(p.total || 0)),
+      el('td', { class: 'num' }, fmtInt(p.active || 0)),
+      el('td', { class: 'num' }, fmtInt(p.new || 0)),
+      el('td', { class: 'num' }, fmtInt(m.calls || 0)),
+      el('td', { class: 'num' }, fmtInt((m.calls || 0) - (m.ok_calls || 0))),
+      el('td', { class: 'num' }, m.cost_usd == null ? '–' : Number(m.cost_usd).toFixed(2)),
+      el('td', { class: 'num' }, m.cache_share == null ? '–' : `${Math.round(m.cache_share * 100)}%`));
+  });
+  $('platformTable').replaceChildren(el('thead', {}, head), el('tbody', {}, rows));
+}
+
+async function loadEvents() {
+  const days = state.range > 0 ? Math.min(state.range, 400) : 400;
+  let data;
+  try {
+    const res = await fetch(`/api/events?days=${days}`);
+    data = res.ok ? await res.json() : { configured: true, error: `HTTP ${res.status}` };
+  } catch (err) {
+    data = { configured: true, error: err.message };
+  }
+  const section = $('appEvents');
+  if (!data.configured) { section.hidden = true; return; }
+  section.hidden = false;
+  if (data.error) {
+    $('eventsNote').textContent = `could not load: ${data.error}`;
+    return;
+  }
+  $('eventsNote').textContent = `last ${data.days} days (UTC days, since ${data.since}), from the HintWise platform`;
+  eventsTable(data);
+  eventsTop(data);
+  platformTable(data);
+}
+
 // ---------- data loading ----------
 
 async function load() {
@@ -660,6 +750,7 @@ async function start() {
   }
   try {
     await load();
+    loadEvents();
   } catch (err) {
     $('content').hidden = true;
     $('empty').hidden = false;

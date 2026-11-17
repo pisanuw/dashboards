@@ -143,3 +143,12 @@ export function getToken() {
 // Shared secret the scheduled job presents when asking for a sync. Without one
 // set, /api/sync is open to anyone who can already see the dashboard.
 export const CRON_SECRET = str('CRON_SECRET');
+
+// --- app events (HintWise first-party analytics) -------------------------------
+
+// Totals of the apps' own event analytics and of the platform's sign-ins and
+// model calls, read from the platform's app-events-report function. Both are
+// set on the site by the claude-built-apps "Supabase admin" workflow
+// (report-secret on); without them the dashboard leaves the section out.
+export const APP_EVENTS_REPORT_URL = str('APP_EVENTS_REPORT_URL');
+export const APP_EVENTS_REPORT_SECRET = str('APP_EVENTS_REPORT_SECRET');

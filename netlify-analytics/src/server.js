@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DEMO, HOST, PORT, ROOT, STALE_MINUTES } from './config.js';
 import { createStore } from './store.js';
 import { dashboardConfig, readDashboardData, runSync, syncing } from './api.js';
+import { eventDays, readAppEvents } from './events.js';
 
 const STATIC = {
   '/': ['public/index.html', 'text/html; charset=utf-8'],
@@ -32,6 +33,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/api/data') {
       return send(res, 200, { ...(await readDashboardData(store)), syncing: syncing() });
+    }
+    if (req.method === 'GET' && pathname === '/api/events') {
+      return send(res, 200, await readAppEvents(eventDays(new URL(req.url, 'http://localhost').searchParams.get('days'))));
     }
     if (req.method === 'POST' && pathname === '/api/sync') {
       await runSync({ store });
