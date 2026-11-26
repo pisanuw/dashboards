@@ -2,6 +2,7 @@
 //
 //   history  daily pageviews/visitors/bandwidth per site, kept forever
 //   latest   rankings (top pages, sources, ...) from the most recent sync
+//   status   what the latest sync is doing or did (src/sync-status.js)
 //
 // Local runs keep them as JSON files under DATA_DIR, exactly as before. On
 // Netlify there is no writable disk that survives a deploy, so the same two
@@ -12,7 +13,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DATA_DIR, STORE_BACKEND, BLOBS_STORE } from './config.js';
 
-const NAMES = ['history', 'latest'];
+const NAMES = ['history', 'latest', 'status'];
 
 function assertName(name) {
   if (!NAMES.includes(name)) throw new Error(`Unknown document "${name}"`);

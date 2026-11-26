@@ -19,14 +19,16 @@ npm install
 cp .env.example .env    # then paste your token into .env
 npm run check           # verifies the token works with the sites and analytics APIs
 npm start               # http://localhost:3000
+npm test                # node:test suite: sign-in gate, sync status, functions, local server
 ```
 
 Create the token in Netlify under **User settings > Applications > Personal access tokens**.
 It has full access to your account, so keep `.env` private (it is gitignored).
 
 `npm start` syncs automatically when the last sync is more than an hour old; the
-**Sync now** button forces one. `npm run demo` runs the dashboard with fake data
-(stored separately in `data-demo/`).
+**Sync now** button forces one, and the line under the title follows it (projects
+done of total, then done or the reason it failed). `npm run demo` runs the
+dashboard with fake data (stored separately in `data-demo/`).
 
 ## Deploying
 
@@ -44,8 +46,8 @@ The live site, `pisan-analytics`, is also deployed without a local CLI: in
 `pisanuw/claude-built-apps`, Actions -> "Deploy dashboards" (`ref`: a branch,
 tag or commit of this repo, default `main`). It runs the same
 `netlify deploy --build --prod` with that repo's Netlify token, refuses to
-deploy while `DASHBOARD_PASSWORD` is unset, and checks the site answers 401
-without the password.
+deploy while `DASHBOARD_PASSWORD` is unset, and checks that, signed out, the
+page redirects to the sign-in page and the API paths answer 401.
 
 What the deploy consists of:
 
@@ -53,22 +55,59 @@ What the deploy consists of:
 | --- | --- |
 | `public/` as a static site | the dashboard has no build step beyond copying Chart.js in |
 | `netlify/functions/data`, `config` | `/api/data` and `/api/config` |
-| `netlify/functions/sync` | the **Sync now** button; answers `202` and hands off |
+| `netlify/functions/sync` | the **Sync now** button: `POST` starts a run (`202`), `GET` reports its status |
 | `netlify/functions/sync-background` | the real sync (a background function gets 15 min) |
 | `netlify/functions/scheduled-sync` | the daily cron, which only triggers the above |
-| `netlify/edge-functions/auth` | HTTP Basic auth in front of everything |
-| Netlify Blobs | the store, because no disk survives a deploy |
+| `netlify/edge-functions/auth` | the sign-in page and session cookie in front of everything |
+| Netlify Blobs | the store (`history`, `latest`, `status`), because no disk survives a deploy |
 
 A full pass over ~75 projects takes around 40 seconds, which is why the work is split:
 a scheduled function is capped at 30 seconds, and a background function at 15 minutes.
 The schedule only fires the trigger.
 
+### Following a sync
+
+A background function's `202` arrives before any of its code runs, so the page
+cannot learn anything from the request that started it. The run reports itself
+instead, in a third store document, `status` (`src/sync-status.js`):
+
+| State | Meaning |
+| --- | --- |
+| `queued` | asked for; the background function has not reported in yet |
+| `running` | started, with progress (projects done of total, throttling) and a heartbeat every 15 s |
+| `done` | written, with how many projects were read, failed or have Analytics off |
+| `error` | failed, with the reason |
+
+`GET /api/sync` reads it, and reads silence as failure too: a run still queued
+after a minute never started (the function refused the request, which means
+`CRON_SECRET`, or failed while loading), and a run with no heartbeat for two
+minutes, or running past 15 minutes, was stopped. The page polls it every two
+seconds while a run is active and shows the result under the title, so a failed
+run says why instead of sitting on "Syncing..." Until 26 November 2026 the page
+only watched `latest.syncedAt` for up to 15 minutes, and a run that had failed
+looked exactly like one still going. A second click, or the nightly schedule,
+joins a run already in progress instead of starting another.
+
 ### Access
 
 A Netlify site is public by default and this one reports traffic for every project in
-the account, so set `DASHBOARD_PASSWORD`. The edge function then asks for HTTP Basic
-auth on every path, including the API and the default `/.netlify/functions/*` URLs.
+the account, so set `DASHBOARD_PASSWORD`. The edge function then gates every path,
+including the API and the default `/.netlify/functions/*` URLs, behind a sign-in page.
 Leaving it unset leaves the site open.
+
+- `/login` is an ordinary form (a username field, which is only there so password
+  managers save the pair, and a `current-password` field), so the browser offers to
+  remember the password. A wrong password is answered after about a second.
+- The right one sets `__Host-session`: `HttpOnly; Secure; SameSite=Lax; Path=/`,
+  `Max-Age` 7 days. Its value is an expiry and an HMAC-SHA256 of it, keyed from
+  `DASHBOARD_PASSWORD` and `CRON_SECRET`, so there is nothing else to configure and
+  no session store, and changing either secret signs every browser out.
+- Signed out, a page request is redirected to `/login` (and back afterwards); an
+  API request gets `401` JSON, with no `WWW-Authenticate` header, so no popup.
+- **Sign out** in the header (`/logout`) clears the cookie.
+
+It was HTTP Basic auth until 26 November 2026; browsers do not offer to save a
+password typed into that popup. `DASHBOARD_USER` is no longer read.
 
 On paid Netlify plans, the built-in site password protection is an alternative; the
 edge function works on any plan and needs no dashboard configuration.
@@ -162,8 +201,7 @@ build-scope only and never reach the functions).
 | --- | --- | --- |
 | `NETLIFY_TOKEN` | — | personal access token (`NETLIFY_AUTH_TOKEN` also accepted) |
 | `TZ` | host setting | the zone day boundaries follow — see below |
-| `DASHBOARD_PASSWORD` | unset (open) | HTTP Basic password for the deployed site |
-| `DASHBOARD_USER` | `admin` | the matching username |
+| `DASHBOARD_PASSWORD` | unset (open) | password for the deployed site's sign-in page |
 | `CRON_SECRET` | unset | shared secret guarding the background sync |
 | `STORE` | `file`, `blobs` on Netlify | where the two documents live |
 | `BLOBS_STORE` | `netlify-analytics` | blob store name |
@@ -296,6 +334,7 @@ is a UI trip, so the command says so before it acts.
 | `src/export.js` | Builds the JSON export (`npm run export`) |
 | `src/netlify.js` | API client (sites + analytics) |
 | `src/sync.js` | Fetches every project and merges into the store (`npm run sync`) |
+| `src/sync-status.js` | The `status` document a run keeps, and what silence means |
 | `src/server.js` | Local server: dashboard + `/api/*` |
 | `src/check.js` | Token / API sanity check |
 | `src/analytics.js` | Reports / changes which projects have Analytics on |
@@ -303,9 +342,10 @@ is a UI trip, so the command says so before it acts.
 | `scripts/build.mjs` | Copies Chart.js into `public/vendor/` for the static deploy |
 | `scripts/seed.mjs` | Moves history between `data/` and Blobs |
 | `netlify/functions/` | The deployed API and the scheduled sync |
-| `netlify/edge-functions/auth.js` | Basic auth in front of the site |
+| `netlify/edge-functions/auth.js` | The sign-in page and session cookie in front of the site |
 | `public/stats.js` | The statistics, shared by the page and the export |
 | `public/` | Dashboard (Chart.js, no build step) |
+| `test/` | `npm test` (node:test): the gate, the sync status, the functions, local mode |
 
 ## App events (HintWise first-party analytics)
 
@@ -318,7 +358,7 @@ When `APP_EVENTS_REPORT_URL` and `APP_EVENTS_REPORT_SECRET` are set on the site,
 - for every HintWise app: people who used it signed in, and Claude calls on the owner's key (count,
   failures, cost, cached share of the input).
 
-Only totals cross over; nothing is stored here. `/api/events?days=N` (1-400) is behind the same Basic
-auth as the rest. The claude-built-apps "Supabase admin" workflow (`report-secret on`) creates the
+Only totals cross over; nothing is stored here. `/api/events?days=N` (1-400) is behind the same
+sign-in as the rest. The claude-built-apps "Supabase admin" workflow (`report-secret on`) creates the
 secret and sets both variables; the site then needs a deploy for its functions to see them.
 

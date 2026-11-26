@@ -5,6 +5,7 @@ import { DEMO, HOST, PORT, ROOT, STALE_MINUTES } from './config.js';
 import { createStore } from './store.js';
 import { dashboardConfig, readDashboardData, runSync, syncing } from './api.js';
 import { eventDays, readAppEvents } from './events.js';
+import { readSyncStatus, requestSync } from './sync-status.js';
 
 const STATIC = {
   '/': ['public/index.html', 'text/html; charset=utf-8'],
@@ -37,9 +38,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/events') {
       return send(res, 200, await readAppEvents(eventDays(new URL(req.url, 'http://localhost').searchParams.get('days'))));
     }
+    // The same contract as the deployed site: POST starts a sync and answers
+    // at once, GET says how it is going. The run itself happens in this
+    // process, so nothing here can be refused or lost the way a background
+    // function can, but the page follows it the same way.
+    if (req.method === 'GET' && pathname === '/api/sync') {
+      return send(res, 200, { status: await readSyncStatus(store) });
+    }
     if (req.method === 'POST' && pathname === '/api/sync') {
-      await runSync({ store });
-      return send(res, 200, { ok: true });
+      const result = await requestSync({
+        store,
+        trigger: 'button',
+        start: ({ id, trigger }) => {
+          runSync({ store, id, trigger }).catch((err) => console.error(`Sync failed: ${err.message}`));
+        },
+      });
+      return send(res, 202, { ok: result.started, async: true, ...result });
     }
     send(res, 404, { error: 'not found' });
   } catch (err) {
@@ -54,6 +68,6 @@ server.listen(PORT, HOST, async () => {
   const latest = await store.read('latest', null);
   const ageMinutes = latest ? (Date.now() - Date.parse(latest.syncedAt)) / 60_000 : Infinity;
   if (ageMinutes > STALE_MINUTES) {
-    runSync({ store }).catch((err) => console.error(`Sync failed: ${err.message}`));
+    runSync({ store, trigger: 'startup' }).catch((err) => console.error(`Sync failed: ${err.message}`));
   }
 });

@@ -33,19 +33,27 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-// Asks the background sync to start. It answers 202 straight away and keeps
-// running for up to 15 minutes, which a 30-second scheduled function cannot.
-export async function triggerBackgroundSync(req) {
+// Asks the background sync to start, passing the run's id so the job records
+// its progress under the status the page is already watching. It answers 202
+// straight away and keeps running for up to 15 minutes, which a 30-second
+// scheduled function cannot. The timeout keeps a hung invocation inside the
+// calling function's own ~10 seconds, so it fails with a reason instead.
+export async function triggerBackgroundSync(req, { id, trigger } = {}, { fetchFn = fetch, timeoutMs = 8000 } = {}) {
   const url = new URL('/.netlify/functions/sync-background', req.url);
-  const res = await fetch(url, {
+  const res = await fetchFn(url, {
     method: 'POST',
-    headers: CRON_SECRET ? { 'x-cron-secret': CRON_SECRET } : {},
+    headers: {
+      'content-type': 'application/json',
+      ...(CRON_SECRET ? { 'x-cron-secret': CRON_SECRET } : {}),
+    },
+    body: JSON.stringify({ id, trigger }),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   // 202 means "accepted for execution", not "it worked" -- the job's own
-  // result lands in the function logs, and in latest.syncedAt. Anything else
+  // result lands in the status document and the function logs. Anything else
   // means the invocation itself failed, which is worth reporting.
   if (!res.ok && res.status !== 202) {
-    throw new Error(`Could not start background sync: HTTP ${res.status}`);
+    throw new Error(`the background function answered HTTP ${res.status}`);
   }
   return url.toString();
 }

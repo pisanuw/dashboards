@@ -669,7 +669,7 @@ async function loadEvents() {
   const days = state.range > 0 ? Math.min(state.range, 400) : 400;
   let data;
   try {
-    const res = await fetch(`/api/events?days=${days}`);
+    const res = await api(`/api/events?days=${days}`);
     data = res.ok ? await res.json() : { configured: true, error: `HTTP ${res.status}` };
   } catch (err) {
     data = { configured: true, error: err.message };
@@ -689,69 +689,172 @@ async function loadEvents() {
 
 // ---------- data loading ----------
 
+// Every API call goes through here. Deployed, a 401 means the session cookie
+// has run out (it lasts a week) or was never set, so the page goes to the
+// sign-in page, which brings the browser back here afterwards. Locally nothing
+// answers 401.
+async function api(path, init) {
+  const res = await fetch(path, { credentials: 'same-origin', ...init });
+  if (res.status === 401) {
+    location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    throw new Error('Signed out');
+  }
+  return res;
+}
+
 async function load() {
-  const res = await fetch('/api/data');
+  const res = await api('/api/data');
   if (!res.ok) throw new Error(`/api/data returned HTTP ${res.status}`);
   state.data = await res.json();
   render();
-  if (state.data.syncing) setTimeout(load, 3000);
+  if (state.data.syncing) watchSync();
 }
 
-// Deployed, a sync runs as a background job that outlives the request, so the
-// answer comes back before the work is done. Watch for syncedAt to move
-// instead. Locally the request already blocks until the sync finishes.
-const SYNC_POLL_MS = 3000;
-const SYNC_TIMEOUT_MS = 15 * 60 * 1000; // The platform's own ceiling for the job.
+// ---------- sync ----------
 
-async function waitForSync(before) {
-  const deadline = Date.now() + SYNC_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, SYNC_POLL_MS));
-    await load();
-    if (state.data.latest?.syncedAt !== before) return true;
+// A sync is followed through /api/sync, which reports the run's own status
+// (src/sync-status.js): queued, running with projects done of total, then
+// done or error. Deployed, the work runs in a background function the page
+// cannot see, so before this the page could only wait up to 15 minutes for
+// latest.syncedAt to move, and a run that had failed looked exactly like one
+// still going. The server now reads a run that has gone quiet as failed, so
+// the page needs no deadline of its own.
+const SYNC_POLL_MS = 2000;
+const MAX_POLL_FAILURES = 5;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const activeSync = (s) => s?.state === 'queued' || s?.state === 'running';
+const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+
+function describeSync(s) {
+  if (!s) return { text: '', tone: '' };
+  if (s.state === 'queued') return { text: 'Sync: starting…', tone: '' };
+  if (s.state === 'running') {
+    if (s.total == null || s.phase === 'listing' || s.phase === 'starting') return { text: 'Sync: listing projects…', tone: '' };
+    if (s.phase === 'saving') return { text: `Sync: saving ${s.total} projects…`, tone: '' };
+    let text = `Sync: ${s.done || 0} of ${s.total} projects`;
+    if (s.failed) text += `, ${s.failed} failed so far`;
+    if (s.throttle?.trips) {
+      text += ` · the analytics service is refusing requests, so the sync is waiting it out ` +
+        `(${Math.round((s.throttle.pausedMs || 0) / 1000)}s so far)`;
+    }
+    return { text: `${text}…`, tone: '' };
   }
-  return false;
+  if (s.state === 'done') {
+    const withAnalytics = (s.total || 0) - (s.analyticsOff || 0);
+    const failed = s.failed ? `; ${s.failed} failed (listed at the bottom of the page)` : '';
+    return { text: `Synced ${s.ok || 0} of ${withAnalytics} projects at ${clock(s.finishedAt)}${failed}.`, tone: s.failed ? 'warn' : 'ok' };
+  }
+  const started = clock(s.requestedAt || s.startedAt);
+  return { text: `Sync failed${started ? ` (started ${started})` : ''}: ${s.error || 'no reason given'}`, tone: 'error' };
+}
+
+function showSync(status, override) {
+  const { text, tone } = override || describeSync(status);
+  const node = $('syncStatus');
+  node.textContent = text;
+  node.className = `sync-status${tone ? ` ${tone}` : ''}`;
+  node.hidden = !text;
+}
+
+function setSyncing(on) {
+  const button = $('sync');
+  button.disabled = on;
+  button.textContent = on ? 'Syncing…' : 'Sync now';
+}
+
+// Follows the current run until it ends. One follower at a time: the button,
+// a reload mid-run and /api/data's `syncing` all share it.
+let following = null;
+function watchSync() {
+  following ??= followSync().finally(() => { following = null; });
+  return following;
+}
+
+async function followSync() {
+  setSyncing(true);
+  let failures = 0;
+  try {
+    for (;;) {
+      let status;
+      try {
+        const res = await api('/api/sync');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        ({ status } = await res.json());
+        failures = 0;
+      } catch (err) {
+        if (err.message === 'Signed out') return;
+        if (++failures >= MAX_POLL_FAILURES) {
+          showSync(null, { text: `Lost touch with the sync (${err.message}). Reload the page to see how it ended.`, tone: 'error' });
+          return;
+        }
+        await sleep(SYNC_POLL_MS);
+        continue;
+      }
+      showSync(status);
+      if (!activeSync(status)) {
+        if (status?.state === 'done') await load();
+        return;
+      }
+      await sleep(SYNC_POLL_MS);
+    }
+  } finally {
+    setSyncing(false);
+  }
 }
 
 $('sync').addEventListener('click', async () => {
-  const button = $('sync');
-  const before = state.data?.latest?.syncedAt;
-  button.disabled = true;
-  button.textContent = 'Syncing…';
-  $('main').classList.add('busy');
+  setSyncing(true);
+  showSync({ state: 'queued' });
   try {
-    const res = await fetch('/api/sync', { method: 'POST' });
+    const res = await api('/api/sync', { method: 'POST' });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok && res.status !== 202) throw new Error(body.error || `HTTP ${res.status}`);
-    if (body.async) {
-      if (!(await waitForSync(before))) {
-        alert('Sync is taking longer than expected. It may still finish — reload in a few minutes.');
-      }
-    } else {
-      await load();
+    if (!res.ok && res.status !== 202) {
+      if (body.status) showSync(body.status);
+      else showSync(null, { text: `Sync failed: ${body.error || `HTTP ${res.status}`}`, tone: 'error' });
+      setSyncing(false);
+      return;
     }
+    if (body.status) showSync(body.status);
   } catch (err) {
-    alert(`Sync failed: ${err.message}`);
-  } finally {
-    button.disabled = false;
-    button.textContent = 'Sync now';
-    $('main').classList.remove('busy');
+    if (err.message !== 'Signed out') showSync(null, { text: `Sync failed: ${err.message}`, tone: 'error' });
+    setSyncing(false);
+    return;
   }
+  await watchSync();
 });
+
+// On load: follow a run already under way (the nightly one, or one started
+// in another tab), and say so when the last run failed after the data shown.
+async function checkSync() {
+  try {
+    const res = await api('/api/sync');
+    if (!res.ok) return;
+    const { status } = await res.json();
+    if (activeSync(status)) return watchSync();
+    const shownAt = Date.parse(state.data?.latest?.syncedAt || '') || 0;
+    if (status?.state === 'error' && (Date.parse(status.requestedAt || status.startedAt || '') || 0) > shownAt) showSync(status);
+  } catch {
+    // The dashboard itself loaded; a status it cannot read is not worth an error.
+  }
+}
 
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => state.data && render());
 
 async function start() {
   try {
-    const res = await fetch('/api/config');
+    const res = await api('/api/config');
     applyConfig(res.ok ? await res.json() : {});
-  } catch {
+  } catch (err) {
+    if (err.message === 'Signed out') return;
     applyConfig({});
   }
+  $('signOut').hidden = !CONFIG.signOut;
   try {
     await load();
     loadEvents();
+    checkSync();
   } catch (err) {
+    if (err.message === 'Signed out') return;
     $('content').hidden = true;
     $('empty').hidden = false;
     $('empty').textContent = `Could not load data: ${err.message}`;

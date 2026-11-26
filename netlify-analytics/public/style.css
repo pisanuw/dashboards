@@ -10,6 +10,8 @@
   --border: rgba(11, 11, 11, 0.10);
   --up: #006300;
   --accent: #2a78d6;
+  --danger: #b42318;
+  --warn: #8a5300;
 
   --series-1: #2a78d6;
   --series-2: #eb6834;
@@ -43,6 +45,8 @@
     --border: rgba(255, 255, 255, 0.10);
     --up: #0ca30c;
     --accent: #3987e5;
+    --danger: #f97066;
+    --warn: #e0a100;
 
     --series-1: #3987e5;
     --series-2: #d95926;
@@ -92,7 +96,15 @@ button {
 button:hover { border-color: var(--baseline); }
 button:disabled { opacity: 0.6; cursor: progress; }
 
-.actions { display: flex; align-items: center; gap: 8px; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.signout { color: var(--text-secondary); font-size: 13px; padding: 6px 4px; white-space: nowrap; }
+.signout:hover { color: var(--text-primary); }
+
+/* What the latest sync is doing; it replaces the old 15-minute silent wait. */
+.sync-status { color: var(--text-secondary); }
+.sync-status.ok { color: var(--up); }
+.sync-status.warn { color: var(--warn); }
+.sync-status.error { color: var(--danger); font-weight: 600; }
 
 /* The download menu is a plain <details>, so open/closed is the browser's
    business rather than another piece of state for app.js to track. */
@@ -119,8 +131,7 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .menu-label { display: block; font-weight: 600; }
 .menu-note { display: block; color: var(--text-muted); font-size: 12px; margin-top: 2px; }
 
-main { max-width: 1200px; margin: 0 auto; padding: 8px 16px 40px; transition: opacity 0.2s; }
-main.busy { opacity: 0.5; }
+main { max-width: 1200px; margin: 0 auto; padding: 8px 16px 40px; }
 
 .empty { padding: 48px 0; text-align: center; color: var(--text-secondary); }
 

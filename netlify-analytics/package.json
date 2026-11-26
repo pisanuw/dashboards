@@ -11,6 +11,7 @@
     "start": "node src/server.js",
     "dev": "netlify dev",
     "build": "node scripts/build.mjs",
+    "test": "node --test",
     "sync": "node src/sync.js",
     "check": "node src/check.js",
     "analytics": "node src/analytics.js",

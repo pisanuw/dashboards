@@ -114,6 +114,9 @@ export async function sync({
   store,
   days = SYNC_DAYS,
   log = console.log,
+  // Called as the run moves on, so a caller can show how far it has got
+  // (src/sync-status.js); a deployed run is otherwise silent until it ends.
+  onProgress = () => {},
 } = {}) {
   const target = store ?? (await createStore());
   const now = new Date();
@@ -124,6 +127,7 @@ export async function sync({
   startOfToday.setHours(0, 0, 0, 0);
   const window = { from: startOfToday.getTime() - (days - 1) * DAY, to: now.getTime(), timezone: tzOffset(now) };
 
+  onProgress({ phase: 'listing' });
   const all = await client.listSites();
   const sites = selectSites(all);
   const skipped = all.length - sites.length;
@@ -135,6 +139,14 @@ export async function sync({
   const latest = { syncedAt: now.toISOString(), from: window.from, to: window.to, days, sites: {} };
 
   let withAnalyticsOff = 0;
+  const progress = { phase: 'projects', total: sites.length, done: 0, ok: 0, failed: 0, analyticsOff: 0 };
+  const report = (site, outcome) => {
+    progress.done++;
+    progress[outcome]++;
+    const { trips = 0, pausedMs = 0 } = client.stats?.throttle || {};
+    onProgress({ ...progress, current: site.name, throttle: { trips, pausedMs } });
+  };
+  onProgress({ ...progress });
   await mapLimit(sites, CONCURRENCY, async (site) => {
     const meta = { name: site.name, url: site.url, adminUrl: site.adminUrl };
     history.sites[site.id] = meta;
@@ -151,6 +163,7 @@ export async function sync({
       latest.sites[site.id] = { ...meta, status: 'no-analytics' };
       withAnalyticsOff++;
       log(`  off      ${site.name}: Analytics is not enabled`);
+      report(site, 'analyticsOff');
       return;
     }
 
@@ -160,11 +173,13 @@ export async function sync({
       const { daily, ...rankings } = result;
       latest.sites[site.id] = { ...meta, status: 'ok', ...rankings };
       log(`  ok       ${site.name}`);
+      report(site, 'ok');
     } catch (err) {
       // Analytics is on for this project, so a failure here is a failure to
       // read it -- a real error to surface, never a quiet "no analytics".
       latest.sites[site.id] = { ...meta, status: 'error', error: err.message };
       log(`  ERROR    ${site.name}: ${err.message}`);
+      report(site, 'failed');
     }
   });
 
@@ -177,6 +192,7 @@ export async function sync({
   // from one that had been throttled all the way through.
   latest.throttle = { retries, retriedRequests, ...throttle };
 
+  onProgress({ phase: 'saving' });
   await target.write('history', history);
   await target.write('latest', latest);
 
