@@ -199,7 +199,7 @@ build-scope only and never reach the functions).
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `NETLIFY_TOKEN` | — | personal access token (`NETLIFY_AUTH_TOKEN` also accepted) |
+| `NETLIFY_TOKEN` | — | personal access token (`NETLIFY_AUTH_TOKEN` also accepted). On pisan-analytics, the Deploy dashboards workflow in pisanuw/claude-built-apps sets it from that repo's `NETLIFY_AUTH_TOKEN` before each deploy, so there is one token to renew; after renewing it, run that workflow once |
 | `TZ` | host setting | the zone day boundaries follow — see below |
 | `DASHBOARD_PASSWORD` | unset (open) | password for the deployed site's sign-in page |
 | `CRON_SECRET` | unset | shared secret guarding the background sync |
